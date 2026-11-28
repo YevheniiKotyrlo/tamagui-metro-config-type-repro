@@ -1,4 +1,4 @@
-import { withTamagui } from '@tamagui/metro-plugin';
+import { withTamagui } from '@tamagui/cli/metro';
 import type { MetroConfig } from 'expo/metro-config';
 import { getDefaultConfig } from 'expo/metro-config';
 

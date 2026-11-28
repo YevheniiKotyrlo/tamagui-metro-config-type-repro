@@ -1,6 +1,7 @@
-// Installs the app, then type-checks metro.config.ts against
-// @tamagui/metro-plugin's declarations twice: as @tamagui/metro-plugin@latest
-// ships them, and as tamagui's main branch has them now.
+// Installs the app, then type-checks metro.config.ts, which imports withTamagui
+// from @tamagui/cli/metro (a re-export of @tamagui/metro-plugin), twice: with
+// the declarations the installed packages ship, and with the ones tamagui's
+// main branch has now.
 //
 // Exit status: 1 while main's declarations still make the check fail where
 // metro.config.ts assigns withTamagui's result, 0 once it passes, 2 when a step
@@ -17,6 +18,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(join(root, 'package.json'));
 const repository = 'tamagui/tamagui';
 const typesPath = 'code/compiler/metro-plugin/types';
+const cliMetroPath = 'code/core/cli/metro.d.ts';
 const assignment = 'metro.config.ts(5,7): error TS';
 
 /**
@@ -68,11 +70,14 @@ console.log('[1/4] npm ci');
 const install = spawnSync('npm ci --no-audit --no-fund', { cwd: root, stdio: 'inherit', shell: true });
 if (install.status !== 0) stop(`npm ci exited with ${install.status}`);
 
-const packages = ['@tamagui/metro-plugin', 'tamagui', 'expo', 'react-native', 'typescript', 'metro'];
+const packages = ['@tamagui/cli', '@tamagui/metro-plugin', 'tamagui', 'expo', 'react-native', 'typescript', 'metro'];
 console.log(`[2/4] installed: ${packages.map((name) => `${name}@${versionOf(name)}`).join(', ')}`);
 
 const pluginVersion = versionOf('@tamagui/metro-plugin');
-console.log(`[3/4] npx tsc --noEmit -p tsconfig.json (@tamagui/metro-plugin typed by its ${pluginVersion} declarations)`);
+const cliVersion = versionOf('@tamagui/cli');
+console.log(
+  `[3/4] npx tsc --noEmit -p tsconfig.json (@tamagui/cli/metro typed by @tamagui/cli@${cliVersion}'s metro.d.ts and @tamagui/metro-plugin@${pluginVersion}'s types)`,
+);
 const published = typeCheck('tsconfig.json');
 
 const sha = (
@@ -87,6 +92,9 @@ const listing = JSON.parse(
 const names = listing.filter((/** @type {{ type: string }} */ entry) => entry.type === 'file').map((/** @type {{ name: string }} */ entry) => entry.name);
 if (!names.includes('index.d.ts')) stop(`${typesPath} at ${sha} has no index.d.ts`);
 mkdirSync(join(root, '.tamagui-main', 'types'), { recursive: true });
+mkdirSync(join(root, '.tamagui-main', 'cli'), { recursive: true });
+const mainCliMetro = await fetchText(`https://raw.githubusercontent.com/${repository}/${sha}/${cliMetroPath}`, {});
+writeFileSync(join(root, '.tamagui-main', 'cli', 'metro.d.ts'), mainCliMetro);
 for (const name of names) {
   writeFileSync(
     join(root, '.tamagui-main', 'types', name),
@@ -96,16 +104,27 @@ for (const name of names) {
 writeFileSync(
   join(root, 'tsconfig.main.json'),
   `${JSON.stringify(
-    { extends: './tsconfig.json', compilerOptions: { paths: { '@tamagui/metro-plugin': ['./.tamagui-main/types/index.d.ts'] } } },
+    {
+      extends: './tsconfig.json',
+      compilerOptions: {
+        paths: {
+          '@tamagui/cli/metro': ['./.tamagui-main/cli/metro.d.ts'],
+          '@tamagui/metro-plugin': ['./.tamagui-main/types/index.d.ts'],
+        },
+      },
+    },
     null,
     2,
   )}\n`,
 );
 const mainIndex = readFileSync(join(root, '.tamagui-main', 'types', 'index.d.ts'), 'utf8');
 const installedIndex = readFileSync(require.resolve('@tamagui/metro-plugin/package.json').replace(/package\.json$/, 'types/index.d.ts'), 'utf8');
+const installedCliMetro = readFileSync(require.resolve('@tamagui/cli/package.json').replace(/package\.json$/, 'metro.d.ts'), 'utf8');
 const signature = mainIndex.split(/\r?\n/).find((line) => line.includes('function withTamagui')) ?? '(none)';
 console.log(
-  `[4/4] npx tsc --noEmit -p tsconfig.main.json (@tamagui/metro-plugin typed by ${typesPath} at main ${sha}, its index.d.ts ${
+  `[4/4] npx tsc --noEmit -p tsconfig.main.json (@tamagui/cli/metro typed by ${cliMetroPath} and ${typesPath} at main ${sha}, ${
+    mainCliMetro === installedCliMetro ? 'identical to' : 'different from'
+  } the installed metro.d.ts, index.d.ts ${
     mainIndex === installedIndex ? 'identical to' : 'different from'
   } the installed one): ${signature.trim()}`,
 );
